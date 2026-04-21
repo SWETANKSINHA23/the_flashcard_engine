@@ -131,11 +131,12 @@ export async function POST(req: NextRequest) {
   }
 
   // ── 7. Trigger card generation (fire-and-forget style response) ────────────
-  // We call /api/generate in the background after responding so the client
-  // isn't blocked waiting for all Gemini API calls to complete.
-  // The client can poll GET /api/decks/[id] to check totalCards progress.
-  const appUrl =
-    process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
+  // Derive the correct base URL for server-to-server calls:
+  //   - VERCEL_URL is set automatically by Vercel in all deployments
+  //   - NEXT_PUBLIC_APP_URL is a manual override (useful for custom domains)
+  //   - Fallback to localhost for local dev
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL
+    ?? (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000");
 
   const estimatedCards = textChunks.length * AVG_CARDS_PER_CHUNK;
 
