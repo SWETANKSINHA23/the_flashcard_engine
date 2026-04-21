@@ -1,0 +1,83 @@
+// This is your Prisma schema file
+// Reference: https://pris.ly/d/prisma-schema
+//
+// NOTE: Prisma 7 moves the datasource URL to prisma.config.ts.
+// The `url` field is NOT used here — connection is configured in
+// prisma.config.ts via the `datasource.url` property.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum CardStatus {
+  NEW
+  LEARNING
+  REVIEW
+  MASTERED
+}
+
+// ─── Models ───────────────────────────────────────────────────────────────────
+
+model User {
+  id        String         @id @default(cuid())
+  email     String         @unique
+  name      String?
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  decks     Deck[]
+  sessions  StudySession[]
+}
+
+model Deck {
+  id            String         @id @default(cuid())
+  title         String
+  description   String?
+  sourceFile    String?
+  userId        String
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cards         Card[]
+  sessions      StudySession[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  totalCards    Int            @default(0)
+  masteredCards Int            @default(0)
+}
+
+model Card {
+  id             String     @id @default(cuid())
+  question       String
+  answer         String
+  deckId         String
+  deck           Deck       @relation(fields: [deckId], references: [id], onDelete: Cascade)
+
+  // SM-2 Spaced Repetition Fields
+  easinessFactor Float      @default(2.5)
+  interval       Int        @default(1)
+  repetitions    Int        @default(0)
+  nextReviewDate DateTime   @default(now())
+  lastReviewedAt DateTime?
+
+  // Mastery tracking
+  status         CardStatus @default(NEW)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model StudySession {
+  id            String   @id @default(cuid())
+  userId        String
+  deckId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deck          Deck     @relation(fields: [deckId], references: [id], onDelete: Cascade)
+  cardsReviewed Int      @default(0)
+  correctCount  Int      @default(0)
+  duration      Int      @default(0) // in seconds
+  createdAt     DateTime @default(now())
+}

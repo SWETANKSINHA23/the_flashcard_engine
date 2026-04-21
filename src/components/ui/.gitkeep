@@ -1,0 +1,10 @@
+// src/components/ui/README.md placeholder
+// shadcn/ui components will be added here via:
+//   npx shadcn@latest add <component-name>
+//
+// Example:
+//   npx shadcn@latest add button
+//   npx shadcn@latest add card
+//   npx shadcn@latest add dialog
+//   npx shadcn@latest add progress
+//   npx shadcn@latest add badge
