@@ -15,7 +15,7 @@
  *   }
  *
  * Response:
- *   { success: true, cardCount: number, cards: Card[] }
+ *   { success: true, cardCount: number }
  *
  * Error responses:
  *   400 — missing/invalid request body
@@ -23,90 +23,37 @@
  *   500 — internal error
  */
 
+// Force Node.js runtime — Gemini SDK and Prisma require Node.js APIs
+export const runtime = "nodejs";
+
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { generateFlashcards, FlashcardPair } from "@/lib/gemini";
 
-// ─── Constants ────────────────────────────────────────────────────────────────
-
-/** Delay between Gemini API calls to respect rate limits (ms) */
-const RATE_LIMIT_DELAY_MS = 500;
-
-/** Similarity threshold for deduplication (Jaccard on trigrams, 0–1) */
-const DEDUP_THRESHOLD = 0.75;
-
 // ─── Rate Limiting Note ───────────────────────────────────────────────────────
 //
-// CURRENT: Basic sequential delay (RATE_LIMIT_DELAY_MS) between Gemini calls.
-// This prevents hitting Gemini's per-minute quota on large PDFs.
+// CURRENT: 800ms sequential delay between Gemini calls to avoid quota limits.
 //
 // FOR PRODUCTION SCALING — add Upstash Redis rate limiting:
-//
 //   npm install @upstash/ratelimit @upstash/redis
-//
-//   import { Ratelimit } from "@upstash/ratelimit";
-//   import { Redis } from "@upstash/redis";
-//
-//   const ratelimit = new Ratelimit({
-//     redis: Redis.fromEnv(),
-//     limiter: Ratelimit.slidingWindow(10, "1 m"),  // 10 req/min per IP
-//   });
-//
+//   const ratelimit = new Ratelimit({ redis: Redis.fromEnv(),
+//     limiter: Ratelimit.slidingWindow(10, "1 m") });
 //   const { success } = await ratelimit.limit(req.ip ?? "anonymous");
 //   if (!success) return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
-//
-// Add UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN to .env.local and Vercel.
-
+//   Add UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN to .env.local and Vercel.
 
 // ─── Deduplication ────────────────────────────────────────────────────────────
 
-/**
- * Builds a set of character trigrams from a string (lowercased, normalised).
- * Used for fast fuzzy similarity without external deps.
- */
-function trigrams(str: string): Set<string> {
-  const s = str.toLowerCase().replace(/\s+/g, " ").trim();
-  const result = new Set<string>();
-  for (let i = 0; i < s.length - 2; i++) {
-    result.add(s.slice(i, i + 3));
-  }
-  return result;
-}
-
-/**
- * Jaccard similarity between two trigram sets (0 = completely different, 1 = identical).
- */
-function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
-  if (a.size === 0 && b.size === 0) return 1;
-  const intersection = Array.from(a).filter((t) => b.has(t)).length;
-  return intersection / (a.size + b.size - intersection);
-}
-
-/**
- * Removes near-duplicate flashcards using trigram Jaccard similarity on questions.
- * Keeps the first occurrence when two questions exceed the threshold.
- */
 function deduplicateCards(cards: FlashcardPair[]): FlashcardPair[] {
-  const unique: FlashcardPair[] = [];
-  const trigramCache: Set<string>[] = [];
-
-  for (const card of cards) {
-    const tg = trigrams(card.question);
-    const isDuplicate = trigramCache.some(
-      (existing) => jaccardSimilarity(existing, tg) >= DEDUP_THRESHOLD
-    );
-    if (!isDuplicate) {
-      unique.push(card);
-      trigramCache.push(tg);
-    }
-  }
-
-  return unique;
+  const seen = new Set<string>();
+  return cards.filter((card) => {
+    // Key = first 60 chars of lowercased question (fast prefix dedup)
+    const key = card.question.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 60);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
-
-// ─── Delay Utility ────────────────────────────────────────────────────────────
-
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ─── Route Handler ────────────────────────────────────────────────────────────
 
@@ -125,19 +72,12 @@ export async function POST(req: NextRequest) {
   const { deckId, textChunks, deckTitle } = body;
 
   if (
-    typeof deckId !== "string" ||
-    !deckId.trim() ||
-    !Array.isArray(textChunks) ||
-    textChunks.length === 0 ||
-    typeof deckTitle !== "string" ||
-    !deckTitle.trim()
+    typeof deckId !== "string" || !deckId.trim() ||
+    !Array.isArray(textChunks) || textChunks.length === 0 ||
+    typeof deckTitle !== "string" || !deckTitle.trim()
   ) {
     return NextResponse.json(
-      {
-        success: false,
-        error:
-          "Request body must contain: deckId (string), textChunks (string[]), deckTitle (string)",
-      },
+      { success: false, error: "Request body must contain: deckId (string), textChunks (string[]), deckTitle (string)" },
       { status: 400 }
     );
   }
@@ -162,79 +102,79 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // ── 3. Call Gemini for each chunk ──────────────────────────────────────────
-  console.log(
-    `[generate] Processing ${chunks.length} chunk(s) for deck "${deckTitle}" (${deckId})`
-  );
+  // ── 3. Call Gemini for each chunk (fault-tolerant) ─────────────────────────
+  console.log(`[generate] Starting: ${chunks.length} chunk(s) for deck "${deckTitle}" (${deckId})`);
 
   const allPairs: FlashcardPair[] = [];
 
   for (let i = 0; i < chunks.length; i++) {
     const chunk = chunks[i];
-    console.log(`[generate] Chunk ${i + 1}/${chunks.length} — ${chunk.split(" ").length} words`);
+    console.log(`[generate] Processing chunk ${i + 1} of ${chunks.length} (${chunk.split(" ").length} words)`);
 
     try {
       const pairs = await generateFlashcards(chunk, deckTitle);
-      console.log(`[generate]   ✓ Got ${pairs.length} cards from Gemini`);
-      allPairs.push(...pairs);
+
+      if (pairs && pairs.length > 0) {
+        allPairs.push(...pairs);
+        console.log(`[generate] ✓ Chunk ${i + 1} → ${pairs.length} cards`);
+      } else {
+        console.warn(`[generate] ✗ Chunk ${i + 1} returned 0 cards`);
+      }
     } catch (err) {
       // Log but don't crash — skip this chunk and continue
-      console.error(`[generate]   ✗ Chunk ${i + 1} failed:`, (err as Error).message);
+      console.error(`[generate] ✗ Chunk ${i + 1} failed:`, (err as Error).message);
     }
 
-    // Rate-limit delay between calls (skip after the last chunk)
+    // Rate-limit buffer between Gemini calls (skip after last chunk)
     if (i < chunks.length - 1) {
-      await delay(RATE_LIMIT_DELAY_MS);
+      await new Promise((resolve) => setTimeout(resolve, 800));
     }
   }
 
+  console.log(`[generate] Total cards generated across all chunks: ${allPairs.length}`);
+
   if (allPairs.length === 0) {
+    console.error("[generate] No cards generated. Check GEMINI_API_KEY and Gemini quota.");
     return NextResponse.json(
-      {
-        success: false,
-        error: "Gemini returned no valid flashcards for any chunk",
-      },
+      { success: false, error: "Gemini returned no valid flashcards for any chunk. Check API key and quota." },
       { status: 500 }
     );
   }
 
   // ── 4. Deduplicate ─────────────────────────────────────────────────────────
-  const dedupedPairs = deduplicateCards(allPairs);
-  console.log(
-    `[generate] Deduplication: ${allPairs.length} → ${dedupedPairs.length} unique cards`
-  );
+  const uniqueCards = deduplicateCards(allPairs);
+  console.log(`[generate] Deduplication: ${allPairs.length} → ${uniqueCards.length} unique cards`);
 
-  // ── 5. Persist cards to PostgreSQL ─────────────────────────────────────────
-  const createdCards = await prisma.$transaction(async (tx) => {
-    // Insert all cards
-    const cards = await Promise.all(
-      dedupedPairs.map((pair) =>
-        tx.card.create({
-          data: {
-            deckId,
-            question: pair.question,
-            answer: pair.answer,
-            // SM-2 defaults applied by schema: easinessFactor=2.5, interval=1, etc.
-          },
-        })
-      )
+  // ── 5. Persist cards + update deck counter ─────────────────────────────────
+  try {
+    await prisma.$transaction([
+      prisma.card.createMany({
+        data: uniqueCards.map((card) => ({
+          deckId,
+          question: card.question,
+          answer: card.answer,
+          // SM-2 defaults: easinessFactor=2.5, interval=1, nextReviewDate=now()
+        })),
+        skipDuplicates: true,
+      }),
+      prisma.deck.update({
+        where: { id: deckId },
+        data: { totalCards: uniqueCards.length },
+      }),
+    ]);
+
+    console.log(`[generate] ✅ Saved ${uniqueCards.length} cards to DB for deck ${deckId}`);
+  } catch (err) {
+    console.error("[generate] DB write failed:", err);
+    return NextResponse.json(
+      { success: false, error: "Failed to save cards to database." },
+      { status: 500 }
     );
-
-    // Update deck's totalCards counter
-    await tx.deck.update({
-      where: { id: deckId },
-      data: { totalCards: { increment: cards.length } },
-    });
-
-    return cards;
-  });
-
-  console.log(`[generate] ✅ Saved ${createdCards.length} cards to DB`);
+  }
 
   // ── 6. Respond ─────────────────────────────────────────────────────────────
   return NextResponse.json({
     success: true,
-    cardCount: createdCards.length,
-    cards: createdCards,
+    cardCount: uniqueCards.length,
   });
 }
