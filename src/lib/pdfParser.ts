@@ -2,131 +2,90 @@
  * PDF Parser + Text Chunker
  *
  * parsePDF(buffer)  — extracts raw text from a PDF Buffer using pdf-parse
- * chunkText(text)   — splits text into ~800-word chunks with 100-word overlap,
- *                     always ending at a sentence boundary
+ * chunkText(text)   — splits text into ~600-word overlapping chunks
+ *
+ * Uses pdf-parse v1.1.1 (pinned in package.json).
+ * Listed in experimental.serverComponentsExternalPackages in next.config.mjs
+ * so Next.js skips webpack bundling and uses the raw Node.js require().
  */
 
-// pdf-parse v1.1.1 — CJS module that exports the parse function directly.
-// Must use require() (not import) because it reads test fixtures via fs at load time.
-// Listed in experimental.serverComponentsExternalPackages in next.config.mjs so
-// Next.js skips webpack bundling and uses the raw Node.js require() instead.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const pdfParse = require("pdf-parse") as (
-  buffer: Buffer,
-  options?: Record<string, unknown>
-) => Promise<{ text: string; numpages: number; info: Record<string, unknown> }>;
-
-// ─── Constants ────────────────────────────────────────────────────────────────
-
-/** Target word count per chunk before overlap is applied */
-const CHUNK_SIZE_WORDS = 800;
-
-/** Overlap in words between consecutive chunks (soft context window) */
-const OVERLAP_WORDS = 100;
-
-/** Minimum chunk size to be worth sending to Gemini (avoids near-empty chunks) */
-const MIN_CHUNK_WORDS = 50;
+const pdfParse = require("pdf-parse");
 
 // ─── PDF Extraction ───────────────────────────────────────────────────────────
 
 /**
- * Extracts and normalises plain text from a PDF buffer.
- *
- * @param buffer - The raw PDF file as a Node.js Buffer
- * @returns      - The full extracted text, cleaned of excess whitespace
+ * Extracts and cleans plain text from a PDF Buffer.
+ * Throws on failure — callers must catch.
  */
 export async function parsePDF(buffer: Buffer): Promise<string> {
-  const data = await pdfParse(buffer, {
-    // Disable the test-file auto-loader to avoid file-system side-effects
-    // when running inside a Next.js API route
-    max: 0,
-  });
+  try {
+    // pdfParse(buffer) is the v1.1.1 API — returns { text, numpages, info }
+    const data = await pdfParse(buffer);
+    const raw: string = data.text ?? "";
 
-  // Normalise: collapse runs of whitespace/newlines into single spaces,
-  // but preserve paragraph breaks (double newlines → single newline)
-  const text = data.text
-    .replace(/\r\n/g, "\n")        // normalise line endings
-    .replace(/[ \t]+/g, " ")       // collapse horizontal whitespace
-    .replace(/\n{3,}/g, "\n\n")    // max 2 consecutive newlines
-    .trim();
+    if (!raw || raw.trim().length === 0) {
+      throw new Error("PDF parsing returned empty text — file may be image-only or encrypted");
+    }
 
-  return text;
+    // Normalise whitespace while preserving paragraph structure
+    const cleaned = raw
+      .replace(/\r\n/g, "\n")          // normalise line endings
+      .replace(/\n{3,}/g, "\n\n")      // max 2 consecutive newlines
+      .replace(/[^\S\n]{2,}/g, " ")    // collapse horizontal whitespace
+      .trim();
+
+    console.log(`[pdfParser] ✓ Parsed ${data.numpages} page(s), extracted ${cleaned.length} chars`);
+    return cleaned;
+
+  } catch (err) {
+    console.error("[pdfParser] ✗ Parse failed:", err);
+    throw new Error(`Failed to extract text from PDF: ${(err as Error).message}`);
+  }
 }
 
 // ─── Text Chunking ────────────────────────────────────────────────────────────
 
+/** Words per chunk (lower = more focused context for Gemini) */
+const CHUNK_SIZE = 600;
+/** Word overlap between consecutive chunks for context continuity */
+const CHUNK_OVERLAP = 50;
+/** Minimum characters for a chunk to be worth sending to Gemini */
+const MIN_CHUNK_CHARS = 150;
+
 /**
- * Splits text into overlapping chunks, each ending on a sentence boundary.
- *
- * Algorithm:
- *  1. Tokenise into words
- *  2. Take the next CHUNK_SIZE_WORDS words
- *  3. Extend forward until we hit a sentence-ending punctuation (. ! ?)
- *     so we never cut a sentence in half
- *  4. The next chunk starts OVERLAP_WORDS before the end of the current chunk
- *     to preserve context continuity
- *
- * @param text - Full extracted PDF text
- * @returns    - Array of text chunks, each ~800 words
+ * Splits text into overlapping word-based chunks.
+ * Simple sliding window — no sentence boundary hunting that could loop.
  */
 export function chunkText(text: string): string[] {
-  // Split on whitespace, keeping punctuation attached to words
-  const words = text.split(/\s+/).filter((w) => w.length > 0);
+  if (!text || text.trim().length === 0) {
+    console.warn("[pdfParser] chunkText received empty text");
+    return [];
+  }
 
-  if (words.length <= CHUNK_SIZE_WORDS) {
-    // Entire text fits in a single chunk
-    return words.length >= MIN_CHUNK_WORDS ? [words.join(" ")] : [];
+  const words = text.split(/\s+/).filter((w) => w.length > 0);
+  console.log(`[pdfParser] chunkText: ${words.length} words to split`);
+
+  if (words.length === 0) return [];
+
+  // Short PDFs: return as a single chunk
+  if (words.length <= CHUNK_SIZE) {
+    const single = words.join(" ");
+    const result = single.length >= MIN_CHUNK_CHARS ? [single] : [];
+    console.log(`[pdfParser] Short text → ${result.length} chunk(s)`);
+    return result;
   }
 
   const chunks: string[] = [];
-  let startIdx = 0;
+  const step = CHUNK_SIZE - CHUNK_OVERLAP; // advance by this many words each iteration
 
-  while (startIdx < words.length) {
-    // Ideal end index (before sentence-boundary search)
-    let endIdx = Math.min(startIdx + CHUNK_SIZE_WORDS, words.length - 1);
-
-    // Extend to the next sentence boundary (. ! ? followed by whitespace/end)
-    // but cap the search to avoid runaway loops on text without punctuation
-    const searchCap = Math.min(endIdx + 60, words.length - 1);
-    while (endIdx < searchCap) {
-      const word = words[endIdx];
-      if (/[.!?]["']?$/.test(word)) break;
-      endIdx++;
-    }
-
-    // Build the chunk from startIdx..endIdx (inclusive)
-    const chunkWords = words.slice(startIdx, endIdx + 1);
-
-    if (chunkWords.length >= MIN_CHUNK_WORDS) {
-      chunks.push(chunkWords.join(" "));
-    }
-
-    // Next chunk starts OVERLAP_WORDS before the end of this one
-    // so models have context about where this chunk came from
-    const nextStart = endIdx + 1 - OVERLAP_WORDS;
-    startIdx = nextStart > startIdx ? nextStart : endIdx + 1;
-
-    // Safety: if we didn't advance, force forward to prevent infinite loop
-    if (startIdx <= endIdx - CHUNK_SIZE_WORDS + 1) {
-      startIdx = endIdx + 1;
+  for (let start = 0; start < words.length; start += step) {
+    const slice = words.slice(start, start + CHUNK_SIZE).join(" ");
+    if (slice.length >= MIN_CHUNK_CHARS) {
+      chunks.push(slice);
     }
   }
 
+  console.log(`[pdfParser] Chunked into ${chunks.length} piece(s) (step=${step}, overlap=${CHUNK_OVERLAP})`);
   return chunks;
-}
-
-// ─── Combined Helper ──────────────────────────────────────────────────────────
-
-/**
- * Convenience function: parse a PDF buffer and immediately chunk the text.
- *
- * @param buffer - Raw PDF buffer
- * @returns      - { text, chunks } — the full text and its chunked form
- */
-export async function parsePDFAndChunk(
-  buffer: Buffer
-): Promise<{ text: string; chunks: string[] }> {
-  const text = await parsePDF(buffer);
-  const chunks = chunkText(text);
-  return { text, chunks };
 }

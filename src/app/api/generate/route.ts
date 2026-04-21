@@ -103,7 +103,8 @@ export async function POST(req: NextRequest) {
   }
 
   // ── 3. Call Gemini for each chunk (fault-tolerant) ─────────────────────────
-  console.log(`[generate] Starting: ${chunks.length} chunk(s) for deck "${deckTitle}" (${deckId})`);
+  console.log(`[generate] Route received ${chunks.length} chunk(s) for deck "${deckTitle}" (${deckId})`);
+  console.log(`[generate] First chunk sample: ${chunks[0]?.slice(0, 200)}`);
 
   const allPairs: FlashcardPair[] = [];
 

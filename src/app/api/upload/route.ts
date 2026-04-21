@@ -62,15 +62,18 @@ export async function POST(req: NextRequest) {
   const title = (titleRaw as string).trim();
   const originalFilename = pdfFile.name;
 
-  console.log(
-    `[upload] Processing "${originalFilename}" (${(pdfFile.size / 1024).toFixed(1)} KB) → deck: "${title}"`
-  );
+  // ── DIAGNOSTIC: file metadata ───────────────────────────────────────────────
+  console.log("--- UPLOAD HIT ---");
+  console.log("File name:", originalFilename);
+  console.log("File size:", pdfFile.size, "bytes");
+  console.log("File type:", pdfFile.type);
 
   // ── 4. Extract text from PDF ───────────────────────────────────────────────
   let extractedText: string;
   try {
     const arrayBuffer = await pdfFile.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
+    console.log("Buffer size:", buffer.length, "bytes");
     extractedText = await parsePDF(buffer);
   } catch (err) {
     console.error("[upload] PDF extraction failed:", err);
@@ -80,8 +83,10 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Diagnostic log — if this is 0 or very small, the PDF has no selectable text
-  console.log(`[upload] Extracted text length: ${extractedText.length} chars`);
+  // ── DIAGNOSTIC: extracted text ─────────────────────────────────────────────
+  console.log("=== EXTRACTED TEXT SAMPLE ===");
+  console.log(extractedText.slice(0, 500));
+  console.log("Total text length:", extractedText.length);
 
   if (!extractedText || extractedText.trim().length < 50) {
     console.error("[upload] Extracted text too short:", extractedText.slice(0, 200));
@@ -112,6 +117,9 @@ export async function POST(req: NextRequest) {
   const rawChunks = chunkText(extractedText);
   const textChunks = rawChunks.filter((c) => c.trim().length >= MIN_CHUNK_CHARS);
 
+  // ── DIAGNOSTIC: chunking results ───────────────────────────────────────────
+  console.log("Number of chunks:", textChunks.length);
+  console.log("First chunk sample:", textChunks[0]?.slice(0, 300));
   console.log(
     `[upload] Chunking: ${rawChunks.length} raw → ${textChunks.length} valid (≥${MIN_CHUNK_CHARS} chars)`
   );

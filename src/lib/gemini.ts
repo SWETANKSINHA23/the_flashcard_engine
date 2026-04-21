@@ -1,14 +1,13 @@
 /**
  * Gemini AI Client — server-side ONLY
  *
- * ⚠️  SECURITY: This module uses GEMINI_API_KEY, a server-side secret.
- *     It must NEVER be imported from client components or exposed to the browser.
- *     Only import this from API routes (app/api/**) or server components.
+ * ⚠️  SECURITY: Uses GEMINI_API_KEY. Never import from client components.
+ *     Only import from API routes (app/api/**) or server components.
  *
  * Model: gemini-1.5-flash  (fast, cost-effective, 1M token context)
  */
 
-import { GoogleGenerativeAI, GenerativeModel } from "@google/generative-ai";
+import { GoogleGenerativeAI } from "@google/generative-ai";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -17,71 +16,45 @@ export interface FlashcardPair {
   answer: string;
 }
 
-// ─── System Prompt ────────────────────────────────────────────────────────────
+// ─── Client (lazy singleton) ──────────────────────────────────────────────────
 
-const SYSTEM_PROMPT = `You are an expert teacher and educational content creator. 
-Your job is to create high-quality flashcards from study material.
-
-Rules for creating flashcards:
-1. Create between 8-15 cards per chunk of text
-2. Cover key concepts, definitions, relationships, and examples
-3. Questions must be specific and unambiguous
-4. Answers must be concise but complete (2-4 sentences max)
-5. Include: concept cards, definition cards, relationship cards, edge cases
-6. NEVER create yes/no questions
-7. NEVER put the answer inside the question
-8. Write like a great teacher, not a bot scraping text
-9. Cover the material comprehensively
-
-Return ONLY a valid JSON array. No markdown, no explanation. Format:
-[
-  { "question": "...", "answer": "..." },
-  { "question": "...", "answer": "..." }
-]`;
-
-// ─── Client Initialization ────────────────────────────────────────────────────
-
-function getGeminiModel(): GenerativeModel {
+function getModel() {
   const apiKey = process.env.GEMINI_API_KEY;
-
   if (!apiKey) {
-    throw new Error(
-      "GEMINI_API_KEY is not set. Add it to your .env.local file."
-    );
+    throw new Error("GEMINI_API_KEY is not set. Add it to your .env.local file.");
   }
-
   const genAI = new GoogleGenerativeAI(apiKey);
   return genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
 }
 
-// ─── JSON Extraction Helper ───────────────────────────────────────────────────
+// ─── JSON Extraction ──────────────────────────────────────────────────────────
 
-/**
- * Robustly extracts a JSON array from Gemini's response text.
- * Handles cases where Gemini wraps JSON in markdown code fences.
- */
 function extractJsonArray(raw: string): FlashcardPair[] {
-  // Strip markdown code fences if present (```json ... ``` or ``` ... ```)
   let cleaned = raw.trim();
+
+  // Strip markdown code fences (```json ... ``` or ``` ... ```)
   const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/);
   if (fenceMatch) {
     cleaned = fenceMatch[1].trim();
+  } else {
+    // Also handle when Gemini only opens the fence but doesn't close it
+    cleaned = cleaned
+      .replace(/^```json\s*/i, "")
+      .replace(/^```\s*/i, "")
+      .replace(/```\s*$/i, "")
+      .trim();
   }
 
-  // Find the first '[' and last ']' to isolate the array
+  // Isolate the JSON array by finding first [ and last ]
   const start = cleaned.indexOf("[");
   const end = cleaned.lastIndexOf("]");
   if (start === -1 || end === -1) {
-    throw new SyntaxError("No JSON array found in Gemini response");
+    throw new SyntaxError(`No JSON array found. Raw response: ${raw.slice(0, 200)}`);
   }
 
-  const jsonStr = cleaned.slice(start, end + 1);
-  const parsed = JSON.parse(jsonStr) as unknown[];
+  const parsed = JSON.parse(cleaned.slice(start, end + 1)) as unknown[];
 
-  // Validate structure
-  if (!Array.isArray(parsed)) {
-    throw new TypeError("Parsed value is not an array");
-  }
+  if (!Array.isArray(parsed)) throw new TypeError("Parsed value is not an array");
 
   return parsed
     .filter(
@@ -89,7 +62,9 @@ function extractJsonArray(raw: string): FlashcardPair[] {
         typeof item === "object" &&
         item !== null &&
         typeof (item as Record<string, unknown>).question === "string" &&
-        typeof (item as Record<string, unknown>).answer === "string"
+        typeof (item as Record<string, unknown>).answer === "string" &&
+        ((item as FlashcardPair).question.trim().length > 10) &&
+        ((item as FlashcardPair).answer.trim().length > 10)
     )
     .map((item) => ({
       question: item.question.trim(),
@@ -100,67 +75,89 @@ function extractJsonArray(raw: string): FlashcardPair[] {
 // ─── Main Export ──────────────────────────────────────────────────────────────
 
 /**
- * Generates flashcard question/answer pairs from a chunk of study text.
+ * Generates flashcard question/answer pairs grounded in the given text chunk.
  *
- * @param textChunk  - A ~800-word portion of the source material
- * @param deckTitle  - The title of the deck (used for context in the prompt)
- * @returns          - Array of { question, answer } pairs
- *
- * Retry policy: on JSON parse failure, retries once with a stricter prompt.
+ * Uses a single-turn prompt (no systemInstruction) so the entire context
+ * including the PDF text is in one message — this maximises grounding.
  */
 export async function generateFlashcards(
   textChunk: string,
   deckTitle: string
 ): Promise<FlashcardPair[]> {
-  const model = getGeminiModel();
 
-  const userPrompt = `Deck topic: "${deckTitle}"
+  // ── Diagnostic guards ────────────────────────────────────────────────────────
+  console.log(`[gemini] Received text chunk — length: ${textChunk?.length ?? 0} chars`);
+  console.log(`[gemini] Text sample (first 200): ${textChunk?.slice(0, 200)}`);
 
-Study material:
----
+  if (!textChunk || textChunk.trim().length < 100) {
+    console.error("[gemini] ✗ Text chunk too short or empty — skipping");
+    return [];
+  }
+
+  // ── Build prompt — single-turn, no systemInstruction ────────────────────────
+  // Using systemInstruction + contents separately can cause Gemini to treat
+  // the user text as a "topic" rather than ground-truth material to read from.
+  // A single combined prompt forces it to read the actual content.
+  const prompt = `You are an expert teacher creating flashcards for a student studying "${deckTitle}".
+
+Below is the EXACT study material. You must base ALL flashcards ONLY on this text.
+Do NOT use any outside knowledge. Do NOT hallucinate facts not present in the material.
+
+===BEGIN STUDY MATERIAL===
 ${textChunk}
----
+===END STUDY MATERIAL===
 
-Generate flashcards strictly following the rules above.`;
+RULES:
+1. Every question MUST come directly from the material above
+2. Every answer MUST be supported by the material above
+3. Generate 8 to 12 flashcards from this material
+4. Cover key concepts, definitions, processes, and relationships in the text
+5. NEVER create yes/no questions
+6. NEVER put the answer inside the question
+7. Questions must test understanding, not just word recognition
 
-  // ── First attempt ──────────────────────────────────────────────────────────
+Return ONLY a raw JSON array with NO markdown, NO code fences, NO explanation.
+Start your response with [ and end with ].
+
+Example format:
+[{"question": "What is X?", "answer": "X is Y because Z."}, {"question": "How does A work?", "answer": "A works by doing B."}]`;
+
+  const model = getModel();
+
+  // ── First attempt ────────────────────────────────────────────────────────────
   let responseText: string;
   try {
-    const result = await model.generateContent({
-      systemInstruction: SYSTEM_PROMPT,
-      contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-    });
+    const result = await model.generateContent(prompt);
     responseText = result.response.text();
+    console.log(`[gemini] Raw response (first 300): ${responseText.slice(0, 300)}`);
   } catch (err) {
     throw new Error(`Gemini API call failed: ${(err as Error).message}`);
   }
 
-  // ── First parse attempt ────────────────────────────────────────────────────
+  // ── First parse attempt ──────────────────────────────────────────────────────
   try {
-    return extractJsonArray(responseText);
-  } catch {
-    console.warn(
-      "[gemini] First JSON parse failed — retrying with stricter prompt..."
-    );
+    const cards = extractJsonArray(responseText);
+    console.log(`[gemini] ✓ Parsed ${cards.length} valid cards`);
+    return cards;
+  } catch (parseErr) {
+    console.warn(`[gemini] First JSON parse failed: ${(parseErr as Error).message} — retrying...`);
   }
 
-  // ── Retry with stricter prompt ─────────────────────────────────────────────
+  // ── Retry with stricter prompt ───────────────────────────────────────────────
   try {
-    const retryPrompt = `${userPrompt}
+    const retryPrompt = `${prompt}
 
-IMPORTANT: Your last response was not valid JSON. 
-Return ONLY the raw JSON array, no text before or after it, no markdown fences.
-Start your response with [ and end it with ]`;
+CRITICAL: Your previous response was not valid JSON. 
+Return ONLY the raw JSON array. Start with [ and end with ]. Nothing else.`;
 
-    const retryResult = await model.generateContent({
-      systemInstruction: SYSTEM_PROMPT,
-      contents: [{ role: "user", parts: [{ text: retryPrompt }] }],
-    });
+    const retryResult = await model.generateContent(retryPrompt);
     const retryText = retryResult.response.text();
-    return extractJsonArray(retryText);
+    console.log(`[gemini] Retry raw response (first 300): ${retryText.slice(0, 300)}`);
+
+    const cards = extractJsonArray(retryText);
+    console.log(`[gemini] ✓ Retry parsed ${cards.length} valid cards`);
+    return cards;
   } catch (retryErr) {
-    throw new Error(
-      `Gemini returned invalid JSON after retry: ${(retryErr as Error).message}`
-    );
+    throw new Error(`Gemini returned invalid JSON after retry: ${(retryErr as Error).message}`);
   }
 }
