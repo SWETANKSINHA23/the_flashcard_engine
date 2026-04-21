@@ -6,7 +6,10 @@
  *                     always ending at a sentence boundary
  */
 
-// pdf-parse uses a CommonJS default export — must use require() in ESM/TSX
+// pdf-parse v1.1.1 — CJS module that exports the parse function directly.
+// Must use require() (not import) because it reads test fixtures via fs at load time.
+// Listed in experimental.serverComponentsExternalPackages in next.config.mjs so
+// Next.js skips webpack bundling and uses the raw Node.js require() instead.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const pdfParse = require("pdf-parse") as (
   buffer: Buffer,
