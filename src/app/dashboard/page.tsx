@@ -209,6 +209,7 @@ export default function DashboardPage() {
   const [decks, setDecks] = useState<DeckData[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
 
   // Fetch decks on mount
   useEffect(() => {
@@ -226,6 +227,17 @@ export default function DashboardPage() {
     };
     void fetchDecks();
   }, []);
+
+  const handleDeleteDeck = async (id: string) => {
+    if (!confirm("Are you sure you want to delete this deck? All flashcards in it will be lost forever.")) return;
+    try {
+      const res = await fetch(`/api/decks/${id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Failed to delete deck");
+      setDecks((prev) => prev.filter((d) => d.id !== id));
+    } catch (err) {
+      alert((err as Error).message);
+    }
+  };
 
   return (
     <PageWrapper>
@@ -298,6 +310,32 @@ export default function DashboardPage() {
           )}
         </AnimatePresence>
 
+        {/* ── Search Bar ── */}
+        <AnimatePresence>
+          {!loading && decks.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="mb-6"
+            >
+              <div className="relative max-w-md">
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-foreground-muted">
+                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                  </svg>
+                </div>
+                <input
+                  type="text"
+                  placeholder="Search your decks..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="block w-full pl-10 pr-3 py-2.5 border border-border rounded-xl leading-5 bg-background-raised text-foreground placeholder-foreground-muted focus:outline-none focus:ring-1 focus:ring-accent focus:border-accent sm:text-sm transition-colors"
+                />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* ── Deck grid ── */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {/* Loading skeletons */}
@@ -310,7 +348,12 @@ export default function DashboardPage() {
 
           {/* Deck cards */}
           {!loading &&
-            decks.map((deck, i) => (
+            decks
+              .filter((deck) =>
+                deck.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                (deck.description && deck.description.toLowerCase().includes(searchQuery.toLowerCase()))
+              )
+              .map((deck, i) => (
               <DeckCard
                 key={deck.id}
                 id={deck.id}
@@ -321,6 +364,7 @@ export default function DashboardPage() {
                 dueToday={deck.cardsDueToday}
                 createdAt={deck.createdAt}
                 index={i}
+                onDelete={handleDeleteDeck}
               />
             ))
           }

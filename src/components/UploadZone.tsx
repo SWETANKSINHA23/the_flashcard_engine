@@ -86,6 +86,7 @@ export default function UploadZone() {
   const router = useRouter();
   const [state, setState] = useState<UploadState>({ phase: "idle" });
   const [title, setTitle] = useState("");
+  const [targetCardCount, setTargetCardCount] = useState(20);
   const [rejectionMsg, setRejectionMsg] = useState<string | null>(null);
 
   // ── react-dropzone ─────────────────────────────────────────────────────────
@@ -137,6 +138,7 @@ export default function UploadZone() {
     const formData = new FormData();
     formData.append("file", file);
     formData.append("title", title.trim());
+    formData.append("targetCardCount", targetCardCount.toString());
 
     // Simulate progress steps while waiting for the real response
     const stepTimings = [600, 1200, 1800]; // ms delays for steps 1–3
@@ -350,6 +352,34 @@ export default function UploadZone() {
               <p className="text-right text-xs text-foreground-subtle">
                 {title.length}/100
               </p>
+            </div>
+
+            <div className="space-y-3 pt-2 pb-2">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="target-card-count"
+                  className="block text-sm font-medium text-foreground-muted tracking-wide"
+                >
+                  Number of Flashcards
+                </label>
+                <span className="text-sm font-semibold text-accent">
+                  {targetCardCount} cards
+                </span>
+              </div>
+              <input
+                id="target-card-count"
+                type="range"
+                min={5}
+                max={100}
+                step={5}
+                value={targetCardCount}
+                onChange={(e) => setTargetCardCount(parseInt(e.target.value, 10))}
+                className="w-full h-2 bg-background-raised rounded-lg appearance-none cursor-pointer accent-accent"
+              />
+              <div className="flex justify-between text-xs text-foreground-subtle font-medium">
+                <span>5</span>
+                <span>100</span>
+              </div>
             </div>
 
             <motion.button

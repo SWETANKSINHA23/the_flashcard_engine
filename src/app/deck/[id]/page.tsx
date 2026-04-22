@@ -15,6 +15,7 @@ import {
   Dialog, DialogContent, DialogHeader,
   DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
+import ReactMarkdown from "react-markdown";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -267,8 +268,12 @@ export default function DeckPage() {
 
   const [cards, setCards] = useState<CardData[]>([]);
   const [deckTitle, setDeckTitle] = useState("Deck");
+  const [studyGuide, setStudyGuide] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // View mode
+  const [viewMode, setViewMode] = useState<"cards" | "guide">("cards");
 
   // filters
   const [search, setSearch] = useState("");
@@ -286,15 +291,24 @@ export default function DeckPage() {
   const [adding, setAdding] = useState(false);
 
   // ── Fetch ────────────────────────────────────────────────────────────────
-  const fetchCards = useCallback(async () => {
+  const fetchData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/cards?deckId=${deckId}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json() as { cards: CardData[]; deckTitle: string };
-      setCards(data.cards ?? []);
-      setDeckTitle(data.deckTitle ?? "Deck");
+      const [cardsRes, deckRes] = await Promise.all([
+        fetch(`/api/cards?deckId=${deckId}`),
+        fetch(`/api/decks/${deckId}`)
+      ]);
+      
+      if (!cardsRes.ok) throw new Error(`Cards HTTP ${cardsRes.status}`);
+      if (!deckRes.ok) throw new Error(`Deck HTTP ${deckRes.status}`);
+      
+      const cardsData = await cardsRes.json() as { cards: CardData[]; deckTitle: string };
+      const deckData = await deckRes.json() as { deck: { studyGuide: string | null } };
+      
+      setCards(cardsData.cards ?? []);
+      setDeckTitle(cardsData.deckTitle ?? "Deck");
+      setStudyGuide(deckData.deck?.studyGuide ?? null);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -302,7 +316,7 @@ export default function DeckPage() {
     }
   }, [deckId]);
 
-  useEffect(() => { void fetchCards(); }, [fetchCards]);
+  useEffect(() => { void fetchData(); }, [fetchData]);
 
   // ── Derived ──────────────────────────────────────────────────────────────
   const filtered = useMemo(() => {
@@ -410,87 +424,133 @@ export default function DeckPage() {
           </motion.div>
         )}
 
-        {/* ── Search + filter ── */}
-        <div className="space-y-3">
-          <input
-            type="text"
-            placeholder="Search cards…"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            className="w-full px-4 py-2.5 rounded-lg bg-background-card border border-border text-sm text-foreground placeholder:text-foreground-subtle focus:outline-none focus:ring-2 focus:ring-accent transition-shadow"
-          />
-          <div className="flex gap-1.5 flex-wrap">
-            {TABS.map(t => (
-              <button
-                key={t.key}
-                onClick={() => setTab(t.key)}
-                className={[
-                  "px-3 py-1.5 rounded-lg text-xs font-semibold transition-all",
-                  tab === t.key
-                    ? "bg-accent text-white shadow-glow"
-                    : "bg-background-raised text-foreground-muted border border-border hover:text-foreground",
-                ].join(" ")}
-              >
-                {t.label}
-                <span className="ml-1.5 opacity-60 font-mono">
-                  {t.key === "ALL" ? cards.length : cards.filter(c => c.status === t.key).length}
+        {/* ── View Toggle ── */}
+        {!loading && !error && (
+          <div className="flex bg-background-raised rounded-lg p-1 w-fit border border-border">
+            <button
+              onClick={() => setViewMode("cards")}
+              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-all ${
+                viewMode === "cards" ? "bg-background-card text-foreground shadow-sm" : "text-foreground-muted hover:text-foreground"
+              }`}
+            >
+              Flashcards
+            </button>
+            <button
+              onClick={() => setViewMode("guide")}
+              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-all ${
+                viewMode === "guide" ? "bg-background-card text-foreground shadow-sm" : "text-foreground-muted hover:text-foreground"
+              }`}
+            >
+              Study Guide
+            </button>
+          </div>
+        )}
+
+        {viewMode === "cards" && (
+          <>
+            {/* ── Search + filter ── */}
+            <div className="space-y-3">
+              <input
+                type="text"
+                placeholder="Search cards…"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                className="w-full px-4 py-2.5 rounded-lg bg-background-card border border-border text-sm text-foreground placeholder:text-foreground-subtle focus:outline-none focus:ring-2 focus:ring-accent transition-shadow"
+              />
+              <div className="flex gap-1.5 flex-wrap">
+                {TABS.map(t => (
+                  <button
+                    key={t.key}
+                    onClick={() => setTab(t.key)}
+                    className={[
+                      "px-3 py-1.5 rounded-lg text-xs font-semibold transition-all",
+                      tab === t.key
+                        ? "bg-accent text-white shadow-glow"
+                        : "bg-background-raised text-foreground-muted border border-border hover:text-foreground",
+                    ].join(" ")}
+                  >
+                    {t.label}
+                    <span className="ml-1.5 opacity-60 font-mono">
+                      {t.key === "ALL" ? cards.length : cards.filter(c => c.status === t.key).length}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* ── Content ── */}
+        {viewMode === "cards" ? (
+          <>
+            {loading && (
+              <div className="space-y-2.5">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="glass-card h-12 animate-pulse" />
+                ))}
+              </div>
+            )}
+
+            {!loading && error && (
+              <div className="text-center py-16 text-[var(--error)] text-sm">{error}</div>
+            )}
+
+            {!loading && !error && filtered.length === 0 && (
+              <div className="text-center py-20 text-foreground-subtle">
+                {cards.length === 0 ? "No cards in this deck yet." : "No cards match your search."}
+              </div>
+            )}
+
+            {!loading && !error && paginated.length > 0 && (
+              <div className="space-y-2">
+                <AnimatePresence>
+                  {paginated.map(card => (
+                    <CardRow
+                      key={card.id}
+                      card={card}
+                      onSave={handleSave}
+                      onDelete={(id, q) => setDeleteTarget({ id, question: q })}
+                    />
+                  ))}
+                </AnimatePresence>
+              </div>
+            )}
+
+            {/* ── Pagination ── */}
+            {totalPages > 1 && (
+              <div className="flex items-center justify-center gap-2 pt-2">
+                <button
+                  disabled={page === 1}
+                  onClick={() => setPage(p => p - 1)}
+                  className="px-3 py-1.5 rounded-lg border border-border text-xs text-foreground-muted hover:text-foreground disabled:opacity-40 transition-colors"
+                >← Prev</button>
+                <span className="text-xs text-foreground-subtle">
+                  Page {page} of {totalPages}
                 </span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* ── Card list ── */}
-        {loading && (
-          <div className="space-y-2.5">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="glass-card h-12 animate-pulse" />
-            ))}
-          </div>
-        )}
-
-        {!loading && error && (
-          <div className="text-center py-16 text-[var(--error)] text-sm">{error}</div>
-        )}
-
-        {!loading && !error && filtered.length === 0 && (
-          <div className="text-center py-20 text-foreground-subtle">
-            {cards.length === 0 ? "No cards in this deck yet." : "No cards match your search."}
-          </div>
-        )}
-
-        {!loading && !error && paginated.length > 0 && (
-          <div className="space-y-2">
-            <AnimatePresence>
-              {paginated.map(card => (
-                <CardRow
-                  key={card.id}
-                  card={card}
-                  onSave={handleSave}
-                  onDelete={(id, q) => setDeleteTarget({ id, question: q })}
-                />
-              ))}
-            </AnimatePresence>
-          </div>
-        )}
-
-        {/* ── Pagination ── */}
-        {totalPages > 1 && (
-          <div className="flex items-center justify-center gap-2 pt-2">
-            <button
-              disabled={page === 1}
-              onClick={() => setPage(p => p - 1)}
-              className="px-3 py-1.5 rounded-lg border border-border text-xs text-foreground-muted hover:text-foreground disabled:opacity-40 transition-colors"
-            >← Prev</button>
-            <span className="text-xs text-foreground-subtle">
-              Page {page} of {totalPages}
-            </span>
-            <button
-              disabled={page === totalPages}
-              onClick={() => setPage(p => p + 1)}
-              className="px-3 py-1.5 rounded-lg border border-border text-xs text-foreground-muted hover:text-foreground disabled:opacity-40 transition-colors"
-            >Next →</button>
-          </div>
+                <button
+                  disabled={page === totalPages}
+                  onClick={() => setPage(p => p + 1)}
+                  className="px-3 py-1.5 rounded-lg border border-border text-xs text-foreground-muted hover:text-foreground disabled:opacity-40 transition-colors"
+                >Next →</button>
+              </div>
+            )}
+          </>
+        ) : (
+          <motion.div 
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="glass-card p-6 md:p-10"
+          >
+            {studyGuide ? (
+              <article className="prose prose-invert max-w-none prose-headings:text-foreground prose-p:text-foreground-muted prose-a:text-accent hover:prose-a:text-accent-light prose-strong:text-foreground prose-ul:text-foreground-muted prose-ol:text-foreground-muted">
+                <ReactMarkdown>{studyGuide}</ReactMarkdown>
+              </article>
+            ) : (
+              <div className="text-center py-20 text-foreground-subtle">
+                No study guide was generated for this deck.
+              </div>
+            )}
+          </motion.div>
         )}
       </div>
 

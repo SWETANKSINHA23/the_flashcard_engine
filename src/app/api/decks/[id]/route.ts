@@ -10,6 +10,8 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { validateDeckTitle, validateDeckDescription } from "@/lib/validation";
 
+export const dynamic = "force-dynamic";
+
 // ─── Shared: resolve & verify deck ───────────────────────────────────────────
 
 async function getDeckOrError(id: string) {
@@ -34,6 +36,7 @@ export async function GET(
         title: true,
         description: true,
         sourceFile: true,
+        studyGuide: true,
         totalCards: true,
         masteredCards: true,
         createdAt: true,
@@ -60,6 +63,7 @@ export async function GET(
         title: deck.title,
         description: deck.description,
         sourceFile: deck.sourceFile,
+        studyGuide: deck.studyGuide,
         totalCards: deck.totalCards,
         masteredCards: deck.masteredCards,
         cardsDueToday: deck.cards.length,

@@ -41,6 +41,7 @@ model Deck {
   sourceFile    String?
   userId        String
   user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  studyGuide    String?
   cards         Card[]
   sessions      StudySession[]
   createdAt     DateTime       @default(now())

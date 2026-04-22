@@ -188,11 +188,24 @@ export default function FlashCard({
                   >
                     <span className="text-lg leading-none">{g.style.icon}</span>
                     <span>{g.label}</span>
-                    <span className="text-[10px] font-normal opacity-70">{g.description}</span>
-                    <span className="text-[10px] font-mono opacity-40">Key: {g.key}</span>
+                    <span className="text-[10px] font-normal opacity-70 hidden sm:block">{g.description}</span>
+                    <span className="text-[10px] font-mono opacity-40 hidden sm:block">Key: {g.key}</span>
                   </motion.button>
                 ))}
               </div>
+
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                onClick={() => onGrade(3)}
+                disabled={isSubmitting}
+                className="w-full mt-4 py-3 rounded-xl border border-border bg-background-raised text-foreground font-semibold flex items-center justify-center gap-2 hover:bg-[var(--accent-glow)] hover:border-accent hover:text-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Next Question
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                </svg>
+              </motion.button>
             </motion.div>
           )}
         </AnimatePresence>

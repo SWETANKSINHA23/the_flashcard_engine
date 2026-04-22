@@ -96,10 +96,21 @@ function ProgressHeader({
             {deckTitle}
           </span>
         </div>
-        <span className="text-sm font-semibold text-foreground tabular-nums">
-          Card {Math.min(current + 1, total)}{" "}
-          <span className="text-foreground-subtle font-normal">of {total}</span>
-        </span>
+        <div className="flex items-center gap-4">
+          <span className="text-sm font-semibold text-foreground tabular-nums">
+            Card {Math.min(current + 1, total)}{" "}
+            <span className="text-foreground-subtle font-normal">of {total}</span>
+          </span>
+          <Link
+            href="/dashboard"
+            className="text-xs font-medium px-3 py-1.5 rounded-lg bg-background-raised border border-border text-foreground-muted hover:text-foreground hover:border-foreground-subtle transition-colors flex items-center gap-1.5"
+          >
+            Dashboard
+            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+            </svg>
+          </Link>
+        </div>
       </div>
 
       {/* Progress bar track */}

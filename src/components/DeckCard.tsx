@@ -16,6 +16,7 @@ export interface DeckCardProps {
   createdAt: string | Date;
   /** Stagger index — controls entrance animation delay */
   index?: number;
+  onDelete?: (id: string) => void;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -57,6 +58,7 @@ export default function DeckCard({
   dueToday,
   createdAt,
   index = 0,
+  onDelete,
 }: DeckCardProps) {
   const masteryPct =
     totalCards > 0 ? Math.round((masteredCards / totalCards) * 100) : 0;
@@ -167,6 +169,25 @@ export default function DeckCard({
           </svg>
           View
         </Link>
+
+        {/* Delete Deck — danger/icon only */}
+        {onDelete && (
+          <button
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onDelete(id);
+            }}
+            className="flex items-center justify-center p-2.5 rounded-lg text-foreground-muted border border-border hover:text-[var(--error)] hover:bg-[var(--error-bg)] hover:border-[rgba(239,68,68,0.3)] transition-colors"
+            title="Delete Deck"
+          >
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+              <path d="M10 11v6M14 11v6" />
+            </svg>
+          </button>
+        )}
       </div>
 
       {/* ── Footer ── */}

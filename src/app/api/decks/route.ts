@@ -11,6 +11,8 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { validateDeckTitle, validateDeckDescription } from "@/lib/validation";
 
+export const dynamic = "force-dynamic";
+
 const DEMO_USER_ID = "demo-user-001";
 
 // ─── GET /api/decks ───────────────────────────────────────────────────────────
