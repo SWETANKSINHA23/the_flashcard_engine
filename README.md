@@ -6,6 +6,7 @@
 ![Gemini AI](https://img.shields.io/badge/Gemini-1.5_Flash-blue?logo=google)
 ![Prisma](https://img.shields.io/badge/Prisma-7-2D3748?logo=prisma)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-blue?logo=typescript)
+🚀 **Live Demo:** [https://the-flashcard-engine-y4mv.onrender.com](https://the-flashcard-engine-y4mv.onrender.com)
 
 ## What it does
 
